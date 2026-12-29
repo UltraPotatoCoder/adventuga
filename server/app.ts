@@ -66,10 +66,10 @@ export async function buildApp(db: Db, config: Config, options: { logger?: boole
   if (hasWeb) {
     await app.register(serveStatic, {
       root: WEB_DIST,
-      setHeaders(response, path) {
+      setHeaders(reply, path) {
         // Files in assets have a hash in their name, so a new version always has a new address.
         const immutable = path.includes('/assets/')
-        response.setHeader('cache-control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache')
+        reply.header('cache-control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache')
       },
     })
   }
