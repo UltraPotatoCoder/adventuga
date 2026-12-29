@@ -1,15 +1,22 @@
 name: adventuga
 
+# Without a limit, logs would slowly fill the disk of a machine that is always on.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
 services:
   app:
     build: .
     restart: unless-stopped
+    logging: *logging
     init: true
+    mem_limit: 2g
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "${APP_PORT:-8080}:8080"
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8080}:8080"
     environment:
       DATABASE_URL: postgres://adventuga:${POSTGRES_PASSWORD}@db:5432/adventuga
       PUBLIC_URL: ${PUBLIC_URL:-}
@@ -20,6 +27,7 @@ services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: adventuga
       POSTGRES_DB: adventuga
@@ -31,6 +39,26 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *logging
+    init: true
+    depends_on:
+      # Waiting for the app means that its tables exist, so the first backup is not an empty one.
+      app:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: adventuga
+      PGDATABASE: adventuga
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      KEEP_DAYS: ${KEEP_DAYS:-14}
+    volumes:
+      - ./scripts/backup.sh:/backup.sh:ro
+      - ./backups:/backups
 
 volumes:
   db:

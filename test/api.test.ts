@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test'
 import pg from 'pg'
 import { buildApp } from '../server/app.ts'
 import { readConfig } from '../server/config.ts'
+import { createResetToken } from '../server/auth.ts'
 import { connect, migrate, type Db } from '../server/db.ts'
 
 // Needs a PostgreSQL server. Each run creates its own database there and removes it afterwards.
@@ -103,6 +104,27 @@ test('routes can be imported, edited, exported and deleted, only by their owner'
 
   assert.equal((await app.inject({ url, method: 'DELETE', cookies })).statusCode, 204)
   assert.deepEqual((await app.inject({ url: '/api/routes', cookies })).json(), [])
+})
+
+test('a reset link works once and logs every device out', { skip }, async () => {
+  const cookies = await register('forgot@example.com')
+  assert.equal(await createResetToken(db, 'nobody@example.com'), null)
+  const token = (await createResetToken(db, ' Forgot@example.com'))!
+  const reset = (value: string) =>
+    app.inject({ method: 'POST', url: '/api/auth/reset', payload: { token: value, password: 'another password' } })
+
+  assert.equal((await reset('wrong')).statusCode, 400)
+  assert.equal((await reset(token)).statusCode, 200)
+  assert.equal((await reset(token)).statusCode, 400)
+  assert.equal((await app.inject({ url: '/api/me', cookies })).json().user, null)
+  const login = (password: string) =>
+    app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'forgot@example.com', password } })
+  assert.equal((await login('correct horse')).statusCode, 401)
+  assert.equal((await login('another password')).statusCode, 200)
+
+  const expired = (await createResetToken(db, 'forgot@example.com'))!
+  await db.query("UPDATE password_resets SET expires_at = now() - interval '1 second'")
+  assert.equal((await reset(expired)).statusCode, 400)
 })
 
 test('repeated logins are slowed down', { skip }, async () => {

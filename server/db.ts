@@ -43,6 +43,13 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX routes_user ON routes (user_id, created_at DESC);
   `,
+  `
+  CREATE TABLE password_resets (
+    token_hash bytea PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+  );
+  `,
 ]
 
 export function connect(connectionString: string): Db {

@@ -1,6 +1,6 @@
 import { LogOut, Route as RouteIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Link, Navigate, NavLink, Route, Routes } from 'react-router'
+import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router'
 import type { AppConfig, Units, User } from '../../shared/types.ts'
 import { api } from './api.ts'
 import { AuthPage } from './AuthPage.tsx'
@@ -12,6 +12,7 @@ export function App() {
   const [config, setConfig] = useState<AppConfig>()
   const [user, setUser] = useState<User | null>(null)
   const [error, setError] = useState('')
+  const location = useLocation()
 
   useEffect(() => {
     Promise.all([api.config(), api.me()]).then(
@@ -29,7 +30,7 @@ export function App() {
     return (
       <div className="center">
         <p>{error}</p>
-        <button className="button" onClick={() => location.reload()}>Try again</button>
+        <button className="button" onClick={() => window.location.reload()}>Try again</button>
       </div>
     )
   }
@@ -37,7 +38,7 @@ export function App() {
 
   return (
     <SessionContext value={session}>
-      {user ? (
+      {user && location.pathname !== '/reset' ? (
         <>
           <Header />
           <Routes>

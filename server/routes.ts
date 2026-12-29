@@ -9,6 +9,8 @@ import { buildGpx, GpxError, parseGpx, type ParsedTrack } from './gpx.ts'
 export const MAX_FILE_BYTES = 25 * 1024 * 1024
 const MAX_FILES = 20
 const MAX_ROUTES_PER_USER = 2000
+/** Anyone can sign up, so one account must not be able to fill the disk. */
+const MAX_POINTS_PER_USER = 5_000_000
 
 const SUMMARY = `id, name, description, distance_m AS "distanceM", ascent_m AS "ascentM", descent_m AS "descentM",
   min_ele_m AS "minEleM", max_ele_m AS "maxEleM", point_count AS "pointCount", bbox, preview,
@@ -73,9 +75,16 @@ export function registerRoutes(app: FastifyInstance, db: Db) {
             const saved = await transaction(db, async (client) => {
               // Locking the user makes simultaneous imports count each other's routes.
               await client.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [userId])
-              const { rows } = await client.query<{ n: number }>('SELECT count(*)::int AS n FROM routes WHERE user_id = $1', [userId])
-              if (rows[0]!.n + tracks.length > MAX_ROUTES_PER_USER) {
+              const { rows } = await client.query<{ routes: number; points: number }>(
+                'SELECT count(*)::int AS routes, coalesce(sum(point_count), 0)::int AS points FROM routes WHERE user_id = $1',
+                [userId],
+              )
+              if (rows[0]!.routes + tracks.length > MAX_ROUTES_PER_USER) {
                 throw new GpxError(`An account can hold ${MAX_ROUTES_PER_USER} routes`)
+              }
+              const newPoints = tracks.reduce((sum, t) => sum + t.segments.reduce((n, s) => n + s.length, 0), 0)
+              if (rows[0]!.points + newPoints > MAX_POINTS_PER_USER) {
+                throw new GpxError(`An account can hold ${MAX_POINTS_PER_USER.toLocaleString('en')} track points`)
               }
               const summaries: RouteSummary[] = []
               for (const track of tracks) summaries.push(await insertRoute(client, userId, filename, track))

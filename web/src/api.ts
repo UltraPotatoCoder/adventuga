@@ -34,6 +34,7 @@ export const api = {
   setUnits: (units: Units) => request<{ user: User }>('PATCH', '/api/me', { units }),
   register: (body: { name: string; email: string; password: string }) => request<User>('POST', '/api/auth/register', body),
   login: (body: { email: string; password: string }) => request<User>('POST', '/api/auth/login', body),
+  resetPassword: (body: { token: string; password: string }) => request<User>('POST', '/api/auth/reset', body),
   logout: () => request<void>('POST', '/api/auth/logout'),
   routes: () => request<RouteSummary[]>('GET', '/api/routes'),
   route: (id: string) => request<RouteDetail>('GET', `/api/routes/${id}`),

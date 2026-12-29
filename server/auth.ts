@@ -2,7 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { User } from '../shared/types.ts'
 import type { Config } from './config.ts'
-import type { Db } from './db.ts'
+import { transaction, type Db } from './db.ts'
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -38,6 +38,16 @@ const decoyHash = hashPassword(randomBytes(16).toString('hex'))
 const hashToken = (token: string) => createHash('sha256').update(token).digest()
 
 const USER_COLUMNS = 'u.id, u.email, u.name, u.units'
+
+export async function createResetToken(db: Db, email: string): Promise<string | null> {
+  const token = randomBytes(32).toString('base64url')
+  const { rowCount } = await db.query(
+    `INSERT INTO password_resets (token_hash, user_id, expires_at)
+     SELECT $1, id, now() + interval '24 hours' FROM users WHERE email = $2`,
+    [hashToken(token), email.trim().toLowerCase()],
+  )
+  return rowCount ? token : null
+}
 
 export async function requireUser(request: FastifyRequest, reply: FastifyReply) {
   if (!request.user) return reply.code(401).send({ error: 'Please log in' })
@@ -78,6 +88,7 @@ export function registerAuth(app: FastifyInstance, db: Db, config: Config) {
   const strict = { rateLimit: { max: 10, timeWindow: '5 minutes' } }
   const email = { type: 'string', maxLength: 254, pattern: '^\\s*[^\\s@]+@[^\\s@]+\\.[^\\s@]+\\s*$' }
   const name = { type: 'string', maxLength: 80, pattern: '\\S' }
+  const newPassword = { type: 'string', minLength: 10, maxLength: 200 }
 
   app.post<{ Body: { email: string; password: string; name: string } }>(
     '/api/auth/register',
@@ -87,7 +98,7 @@ export function registerAuth(app: FastifyInstance, db: Db, config: Config) {
         body: {
           type: 'object',
           required: ['email', 'password', 'name'],
-          properties: { email, name, password: { type: 'string', minLength: 10, maxLength: 200 } },
+          properties: { email, name, password: newPassword },
         },
       },
     },
@@ -127,6 +138,42 @@ export function registerAuth(app: FastifyInstance, db: Db, config: Config) {
       if (!row || !valid) return reply.code(401).send({ error: 'Wrong email or password' })
       await startSession(reply, row.id)
       const { password_hash: _, ...user } = row
+      return user
+    },
+  )
+
+  app.post<{ Body: { token: string; password: string } }>(
+    '/api/auth/reset',
+    {
+      config: strict,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['token', 'password'],
+          properties: { token: { type: 'string', maxLength: 100 }, password: newPassword },
+        },
+      },
+    },
+    async (request, reply) => {
+      const passwordHash = await hashPassword(request.body.password)
+      const user = await transaction(db, async (client) => {
+        const used = await client.query<{ user_id: string }>(
+          'DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > now() RETURNING user_id',
+          [hashToken(request.body.token)],
+        )
+        const userId = used.rows[0]?.user_id
+        if (!userId) return null
+        // Whoever knew the old password is logged out, and other open links stop working.
+        await client.query('DELETE FROM sessions WHERE user_id = $1', [userId])
+        await client.query('DELETE FROM password_resets WHERE user_id = $1', [userId])
+        const { rows } = await client.query<User>(
+          `UPDATE users u SET password_hash = $2 WHERE id = $1 RETURNING ${USER_COLUMNS}`,
+          [userId, passwordHash],
+        )
+        return rows[0] ?? null
+      })
+      if (!user) return reply.code(400).send({ error: 'This link has expired or was already used' })
+      await startSession(reply, user.id)
       return user
     },
   )
